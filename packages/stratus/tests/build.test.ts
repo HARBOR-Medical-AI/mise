@@ -227,12 +227,12 @@ describe('building a cluster over the fakes', () => {
     const record: ClusterRecord = store.record_read('trial') as ClusterRecord;
     expect(stepNext_find(record)).toBeNull();
     expect(record.steps['verify']).toMatchObject({ state: 'done', note: '10 of 10 pass' });
-    expect(record.steps['chris-deploy']?.note).toContain('fnndsc/chris 1.0.8 at https://cube.apps.trial.fake.example/api/v1/');
-    expect(record.ids['cubeUrl']).toBe('https://cube.apps.trial.fake.example/api/v1/');
-    expect(record.steps['smoke']).toMatchObject({ state: 'done', note: 'the smoke journey passes as smoke (fake)' });
+    // The build ends at verify: ChRIS on it is chris deploy's, and the build touches none of it.
+    expect(Object.keys(record.steps)).not.toContain('chris-deploy');
+    expect(record.ids['cubeUrl']).toBeUndefined();
     expect(record.steps['run']).toMatchObject({ state: 'done', note: "installed; the kubeconfig and the administrator's password are on the host" });
     expect(record.ids).toMatchObject({ clusterId: 'cluster-trial', infraEnvId: 'infraenv-trial', isoObject: 'trial-discovery.iso' });
-    expect(store.secrets_list('trial').map((secret) => secret.name)).toEqual(['chris-test-password', 'iso-link', 'kubeadmin-password', 'kubeconfig']);
+    expect(store.secrets_list('trial').map((secret) => secret.name)).toEqual(['iso-link', 'kubeadmin-password', 'kubeconfig']);
     expect(runner.log_read(STEPS_SOURCE, buildJob_id('trial'))).toContain('trial-cp-2 registered');
   });
 
@@ -274,15 +274,17 @@ describe('building a cluster over the fakes', () => {
     await runner.job_start(STEPS_SOURCE, 'b', 'b', buildRun_make('trial', 'cluster', deps)).finished;
     expect(store.record_read('trial')?.steps['cluster']?.note).toBe('already made: cluster-trial');
     store.record_update('trial', (record: ClusterRecord): void => {
-      for (const s of BUILD_STEPS) if (s !== 'smoke') record.steps[s] = { state: 'done' };
+      for (const s of BUILD_STEPS) if (s !== 'postinstall') record.steps[s] = { state: 'done' };
       record.ids['clusterId'] = 'cluster-trial';
       record.ids['infraEnvId'] = 'infraenv-trial';
       record.billingAccepted = 'now';
     });
-    store.secret_write('trial', 'kubeconfig', 'clusters:\n- name: h\n  cluster: {server: "https://api"}\n');
-    store.secret_write('trial', 'chris-test-password', 'pw\n');
-    const throughSmoke: JobRecord = await runner.job_start(STEPS_SOURCE, 'c', 'c', buildRun_make('trial', 'smoke', deps)).finished;
-    expect(throughSmoke.data['stoppedBefore']).toBe('');
+    // A record a build wrote while ChRIS was among its steps still reads: the steps it no longer has are kept and never run.
+    store.record_update('trial', (record: ClusterRecord): void => { record.steps['chris-seed'] = { state: 'failed', note: 'from an older build' }; });
+    const throughLast: JobRecord = await runner.job_start(STEPS_SOURCE, 'c', 'c', buildRun_make('trial', 'postinstall', deps)).finished;
+    expect(throughLast.data['stoppedBefore']).toBe('');
+    expect(stepNext_find(store.record_read('trial') as ClusterRecord)).toBeNull();
+    expect(builtCluster_read(store, 'trial')?.steps.map((step) => step.name)).toEqual([...BUILD_STEPS]);
   });
 
   it('fails a step that fails, saying why, and refuses a plan that alters what exists', async () => {
@@ -441,11 +443,11 @@ describe('building a cluster over the fakes', () => {
     expect(await read('cluster plan trial')).toMatch(/^done \(planned \d{4}-\d\d-\d\d\)$/);
     expect(await read('cluster build trial')).toBe('ready (next: postinstall)');
     expect(await read('cluster verify trial')).toBe('ready');
-    // The resume past billing asks first, naming what is left, the rate and the account the seed makes; NO changes nothing.
+    // The resume past billing asks first, naming what is left and the rate; NO changes nothing.
     surface.answers = ['n'];
     expect((await cluster_run(context, ['build', 'trial'])).model).toMatchObject({ kind: 'line.declined' });
     expect(surface.about.at(-1)).toEqual({ purpose: 'stratus.cluster.build.resume', subject: { cluster: 'trial' } });
-    expect(surface.asked.at(-1)).toMatch(/^cluster build trial: resumes at postinstall, 5 steps left \(postinstall, verify, chris-deploy, chris-seed, smoke\); what stands bills on at .+\. chris-seed makes the test user on its ChRIS\. A NO changes nothing\. Continue\? \[y\/N\]$/);
+    expect(surface.asked.at(-1)).toMatch(/^cluster build trial: resumes at postinstall, 2 steps left \(postinstall, verify\); what stands bills on at .+\. A NO changes nothing\. Continue\? \[y\/N\]$/);
     expect(await read('cluster build trial')).toBe('ready (next: postinstall)');
     surface.answers = ['y'];
     await cluster_run(context, ['build', 'trial']);
@@ -456,7 +458,7 @@ describe('building a cluster over the fakes', () => {
     expect(await read('cluster build trial')).toBe('changed (declared again since it was built; the build plans and asks)');
     expect(await read('cluster verify trial')).toBe('changed (declared again since it was verified)');
     // An adopted cluster reads done through what was done before it was adopted, and its build is refused by name.
-    store.record_update('trial', (record: ClusterRecord): void => { record.adopted = { from: '/co', at: 'now' }; delete record.declared; delete record.steps['smoke']; });
+    store.record_update('trial', (record: ClusterRecord): void => { record.adopted = { from: '/co', at: 'now' }; delete record.declared; delete record.steps['verify']; });
     expect(await read('cluster build trial')).toBe('ready (adopted from /co: building on it is refused until it is allowed by name)');
     expect(await read('cluster')).toBe('—');
     expect(await read('cluster constructor trial')).toBe('—');
@@ -596,7 +598,8 @@ describe('building a cluster over the fakes', () => {
     await cluster_run(context, ['build', 'trial']);
     store.file_write('trial', 'verify.json', JSON.stringify({ at: '2026-10-23T00:00:00.000Z', checks: [{ name: 'API', ok: true, detail: '/readyz ok', how: 'reads' }] }));
     const after: ClusterSummary = ((await cluster_run(context, ['status', 'trial'])).model?.data as ClustersModel).clusters[0] as ClusterSummary;
-    expect(after).toMatchObject({ condition: 'SERVING', billing: true, next: null });
+    // Built through verify with no ChRIS on it: up, not serving (SERVING is a ChRIS's smoke passing, chris deploy's).
+    expect(after).toMatchObject({ condition: 'UP', billing: true, next: null, chris: [] });
     // Built here, its compartment is counted in the tenancy, with when.
     expect(after.resources).not.toBeNull();
     expect(after.resourcesAt).toEqual(expect.any(String));
@@ -757,7 +760,9 @@ describe('the controller readout', () => {
     expect(condition_derive(cluster_with({ run: 'not done' }), record_of(), null, false)).toBe('SIZING');
     expect(condition_derive(cluster_with({ run: 'done' }), record_of(), null, false)).toBe('UP');
     expect(condition_derive(cluster_with({ 'infra-plan': 'done', run: 'not done' }), record_of(), null, false)).toBe('PLANNED');
-    expect(condition_derive(cluster_with({ run: 'done', smoke: 'done' }), record_of(), null, false)).toBe('SERVING');
+    // SERVING is read from a ChRIS on it whose smoke passed, never from a step of the build.
+    expect(condition_derive(cluster_with({ run: 'done', smoke: 'done' }), record_of(), null, false)).toBe('UP');
+    expect(condition_derive(cluster_with({ run: 'done' }), record_of(), null, false, true)).toBe('SERVING');
     expect(condition_derive(cluster_with({ run: 'failed' }), record_of(), null, false)).toBe('FAILED');
     expect(condition_derive(cluster_with({ run: 'running' }), record_of(), null, false)).toBe('BUILDING');
     expect(condition_derive(cluster_with({ run: 'failed' }), record_of(), 'build', false)).toBe('BUILDING');
@@ -768,13 +773,13 @@ describe('the controller readout', () => {
     expect(condition_derive(cluster_with({ 'infra-apply': 'done' }), record_of({ adopted: { from: 'the tenancy', at: 'now' } }), null, false)).toBe('UP');
     expect(condition_derive(cluster_with({ 'infra-apply': 'done' }), record_of({ steps: { 'infra-apply': { state: 'done', started: 'now' } } }), null, false)).toBe('PARTLY BUILT');
     // A teardown under way is said before the steps, the question or the lock; gone only once it ends.
-    expect(condition_derive(cluster_with({ run: 'done', smoke: 'done' }), record_of(), 'teardown', true)).toBe('TEARING DOWN');
+    expect(condition_derive(cluster_with({ run: 'done' }), record_of(), 'teardown', true, true)).toBe('TEARING DOWN');
   });
 
   it('reads the teardown as the running task, one step of its own', () => {
     const store = { record_read: (): ClusterRecord => record_of(), file_read: (): null => null, spec_read: (): null => null, folder_derive: (): string => '/nowhere' } as unknown as ClusterStore;
     const job = { id: 'd-teardown', source: 'steps', label: 'teardown d', state: 'running', started: '2026-11-03T14:54:55.990Z', data: {} } as unknown as JobRecord;
-    const readout = clusterReadout_build(cluster_with({ run: 'done', smoke: 'done' }), store, job);
+    const readout = clusterReadout_build(cluster_with({ run: 'done' }), store, job);
     expect(readout.condition).toBe('TEARING DOWN');
     expect(readout.running).toEqual({ job: 'd-teardown', step: 'teardown', since: '2026-11-03T14:54:55.990Z' });
     expect(clusterRun_derive({ ...job, state: 'done' } as JobRecord)).toBeNull();

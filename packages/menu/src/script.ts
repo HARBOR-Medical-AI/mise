@@ -206,7 +206,7 @@ export const STRATUS_PROMPT_PURPOSES = {
   vmBuild: 'stratus.vm.build',
   /** `vm build` of what the host sets on a machine that stands (its firewall, public SSH): nothing bills. Subject: `vm`. */
   vmBuildHost: 'stratus.vm.build.host',
-  /** `chris deploy`: deploy as planned. Subject: `vm`. */
+  /** `chris deploy`: deploy as planned. Subject: `vm`; on a cluster, `chris` and `cluster`. */
   chrisDeploy: 'stratus.chris.deploy',
   /** `chris passwd`: an account's new password, and the same again. Subject: `vm`, `account`. */
   chrisPasswordNew: 'stratus.chris.password.new',
@@ -338,7 +338,7 @@ export const STRATUS_READ_FORMS: Readonly<Partial<Record<StratusActingVerb, Read
  * the declared grammars by stratus's tests.
  */
 export const STRATUS_VALUE_OPTIONS: Readonly<Partial<Record<StratusActingVerb, ReadonlyArray<string>>>> = {
-  'chris deploy': ['--profile', '--compute', '--host', '--porter', '--berths', '--berth-cpus', '--berth-memory', '--admin-password-file'],
+  'chris deploy': ['--on', '--profile', '--compute', '--host', '--porter', '--berths', '--berth-cpus', '--berth-memory', '--admin-password-file'],
   'play': ['--param', '--pace', '--text'],
 };
 
@@ -592,7 +592,10 @@ export const netStatusModelSchema = z.object({
 
 /** What a deploy would do, read without acting: the changes to the line's record, the services it restarts and what that ends. */
 export const chrisPlanModelSchema = z.object({
+  /** The line's operand: the VM, or with a target the ChRIS's name. */
   vm: z.string(),
+  /** The foundation the ChRIS stands on when it is not the VM the operand names (`chris deploy <name> --on <cluster>`); absent for a VM's. */
+  target: z.object({ kind: z.enum(['cluster', 'vm']), name: z.string() }).optional(),
   /** `host none → cube.example.org`, one per option changed; empty when the line is what was deployed. */
   changes: z.array(z.string()),
   /** What restarts, each with why: `porter (0.9.10 → 0.9.11)`; empty when a replay restarts nothing. */

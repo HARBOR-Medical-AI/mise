@@ -15,10 +15,20 @@
  * The order and the waits are `harbor-oci`'s, proven live once: the hosts
  * have 45 minutes to register, the install 120.
  *
+ * Key components:
+ * - BUILD_STEPS: the steps, in order, through `verify`.
+ * - buildRun_make: the run from the first step not done.
+ * - planRun_make: a plan against the cluster's stack, applying nothing.
+ *
+ * Typical usage:
+ * ```ts
+ * runner.job_start(STEPS_SOURCE, buildJob_id('harbor'), 'build harbor', buildRun_make('harbor', undefined, deps));
+ * ```
+ *
+ * Dependencies: the cloud's builder, the installer, and verify's reach.
+ *
  * @module
  */
-import { join } from 'node:path';
-
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
 
 import { specNodes_build, type ClusterSpec, type SpecNode } from './spec.js';
@@ -27,10 +37,15 @@ import { verify_run, verifyChecks_keep, type VerifyCheck } from './verify.js';
 import { infraPlan_read, planCounts_alter, plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraOutputs, type InfraPlan, type PreflightCheck } from '../cloud/builder.js';
 import type { VerifyReach } from '../commands/verify.js';
 import { platformManifests_read, type Installer, type InstallerHost, type InstallerIds, type InstallStatus, type PlatformManifest } from '../installer/installer.js';
-import { CHRIS_RELEASE, CHRIS_WAITS, chrisWork_cluster, hostRun_spawn, type ChrisCall, type ChrisWaits, type ChrisWork, type HostRun } from '../kube/chris.js';
+import type { ChrisWaits, ChrisWork, HostRun } from '../kube/chris.js';
 
-/** The build's steps, in order: the machine, then ChRIS on it. */
-export const BUILD_STEPS: ReadonlyArray<string> = ['compartment', 'preflight', 'cluster', 'iso', 'infra-plan', 'infra-apply', 'dns', 'manifests', 'hosts', 'run', 'postinstall', 'verify', 'chris-deploy', 'chris-seed', 'smoke'];
+/**
+ * The build's steps, in order: the machine, up to `verify`. ChRIS on it is a
+ * thing of its own (`chris deploy <name> --on <cluster>`, docs/stratus.adoc
+ * d18-split); a record that still carries the steps a build once ran after
+ * `verify` keeps them, and they are never read.
+ */
+export const BUILD_STEPS: ReadonlyArray<string> = ['compartment', 'preflight', 'cluster', 'iso', 'infra-plan', 'infra-apply', 'dns', 'manifests', 'hosts', 'run', 'postinstall', 'verify'];
 
 /** The first step that bills: the run stops before it until the cost is accepted. */
 export const FIRST_BILLING_STEP: string = 'infra-apply';
@@ -58,7 +73,7 @@ export interface BuildDeps {
   readonly installWaitMs: number;
   /** How the steps after `run` reach the installed cluster: verify's reach. */
   readonly reach?: VerifyReach;
-  /** ChRIS on the cluster; the real cluster's unless a test or the fake world hands its own. */
+  /** ChRIS on a built cluster (`chris deploy --on`); the real cluster's unless a test or the fake world hands its own. */
   readonly chris?: ChrisWork;
   /** How `helm` and `uv` run on the host. */
   readonly host?: HostRun;
@@ -164,32 +179,6 @@ function kubeconfig_need(call: StepCall): string {
   const text: string | null = call.deps.store.secret_read(call.name, 'kubeconfig');
   if (text === null) throw new Error('no kubeconfig kept: run has not been done');
   return text;
-}
-
-/**
- * What a ChRIS step is handed, from the build's step.
- *
- * @param call - The step.
- * @returns The ChRIS call.
- */
-function chrisCall_build(call: StepCall): ChrisCall {
-  if (call.deps.reach === undefined) throw new Error('this session cannot reach a cluster');
-  const folder: string = call.deps.store.folder_derive(call.name);
-  return {
-    kube: call.deps.reach.kube_make(kubeconfig_need(call)),
-    host: call.deps.host ?? hostRun_spawn,
-    kubeconfigPath: join(folder, 'auth', 'kubeconfig'),
-    folder,
-    cubeHost: `cube.apps.${call.name}.${call.record().baseDomain}`,
-    spec: call.spec,
-    release: CHRIS_RELEASE,
-    waits: call.deps.chrisWaits ?? CHRIS_WAITS,
-    secret_read: (file: string): string | null => call.deps.store.secret_read(call.name, file),
-    secret_write: (file: string, text: string): void => call.deps.store.secret_write(call.name, file, text),
-    secret_path: (file: string): string => join(folder, 'auth', file),
-    log: call.log,
-    signal: call.signal,
-  };
 }
 
 /**
@@ -363,14 +352,6 @@ const STEP_WORK: Readonly<Record<string, (call: StepCall) => Promise<string>>> =
     }
     return 'stopped while verifying';
   },
-  'chris-deploy': async (call: StepCall): Promise<string> => {
-    const chris: ChrisCall = chrisCall_build(call);
-    const note: string = await (call.deps.chris ?? chrisWork_cluster).deploy(chris);
-    call.remember({ cubeUrl: `https://${chris.cubeHost}/api/v1/` });
-    return note;
-  },
-  'chris-seed': async (call: StepCall): Promise<string> => (call.deps.chris ?? chrisWork_cluster).seed(chrisCall_build(call)),
-  smoke: async (call: StepCall): Promise<string> => (call.deps.chris ?? chrisWork_cluster).smoke(chrisCall_build(call)),
 };
 
 /**

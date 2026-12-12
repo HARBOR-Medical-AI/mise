@@ -120,8 +120,8 @@ describe('cluster status', () => {
     const text: string = ansi_strip(answer.rendered);
     expect(text.split('\n')[0]).toBe('harbor  harbor.oci.chrisproject.org');
     expect(text.split('\n')[1]).toMatch(/^built here {3}\/.*\/clusters\/harbor$/);
-    expect(text).toContain('  03-cluster       done      Assisted Installer cluster cluster-1');
-    expect(text).toContain('  11-postinstall   failed    the console did not answer');
+    expect(text).toContain('  03-cluster      done      Assisted Installer cluster cluster-1');
+    expect(text).toContain('  11-postinstall  failed    the console did not answer');
     expect(text).toContain('compartment  3 instances, 1 networks, 3 subnets, 2 securitygroups, 2 loadbalancers, 5 volumes, 1 buckets, 1 dns (us-ashburn-1)');
     expect((await cluster_run(context, ['status', 'harbor'])).rendered).toBe(answer.rendered);
     expect(answer.model).toMatchObject({

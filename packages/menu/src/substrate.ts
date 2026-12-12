@@ -45,6 +45,22 @@ export const teardownStepSchema = z.object({
   note: z.string().nullable(),
 });
 
+/**
+ * Where a ChRIS stands, in one word, from its deploy's phases: SERVING once
+ * its smoke journey passed; DEPLOYING while a phase runs; FAILED when one
+ * failed; PARTLY DEPLOYED with phases done and phases not; NOT DEPLOYED before.
+ */
+export const CHRIS_CONDITIONS = ['NOT DEPLOYED', 'DEPLOYING', 'PARTLY DEPLOYED', 'FAILED', 'SERVING'] as const;
+
+/** One ChRIS that stands on a foundation, by its own name, with its deploy's phases (`deploy`, `seed`, `smoke`) in the order they run. */
+export const foundationChrisSchema = z.object({
+  name: z.string(),
+  /** CUBE's API, once its deploy put it up. */
+  url: z.string().nullable(),
+  condition: z.enum(CHRIS_CONDITIONS),
+  phases: z.array(teardownStepSchema),
+});
+
 /** One pool of nodes in a spec. */
 export const nodePoolSchema = z.object({
   count: z.number(),
@@ -151,6 +167,8 @@ export const clusterSummarySchema = z.object({
   leftovers: z.record(z.string(), z.number()).nullable().optional(),
   /** Whether it is retired: GONE, and nothing left of it but what is kept on purpose. A retired cluster is history, listed apart; absent from an older daemon. */
   retired: z.boolean().optional(),
+  /** The ChRIS that stand on it, by name; absent from an older daemon. */
+  chris: z.array(foundationChrisSchema).optional(),
 });
 
 /** What `cluster status` answers. */
@@ -227,6 +245,10 @@ export type PlanSummary = z.infer<typeof planSummarySchema>;
 export type VerifyCheckModel = z.infer<typeof verifyCheckSchema>;
 export type ClusterSizeModel = z.infer<typeof clusterSizeModelSchema>;
 export type ClusterSummary = z.infer<typeof clusterSummarySchema>;
+/** Where a ChRIS stands, in one word. */
+export type ChrisCondition = typeof CHRIS_CONDITIONS[number];
+/** One ChRIS on a foundation, as a foundation's status carries it. */
+export type FoundationChris = z.infer<typeof foundationChrisSchema>;
 export type ClustersModel = z.infer<typeof clustersModelSchema>;
 export type CapacityRow = z.infer<typeof capacityRowSchema>;
 export type CapacityModel = z.infer<typeof capacityModelSchema>;

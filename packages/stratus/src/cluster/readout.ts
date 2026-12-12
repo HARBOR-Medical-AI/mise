@@ -5,7 +5,20 @@
  * on it, its spec, each step with its times, the build's task while it
  * runs, the last plan counted with drift apart, and the last verify check by
  * check. Nothing here asks the cloud: `cluster status` adds the live counts
- * and the cost, and a build's state event carries this alone.
+ * and the cost, and a build's state event carries this alone. SERVING is read
+ * from the ChRIS that stand on the cluster, kept beside it by name.
+ *
+ * Key components:
+ * - condition_derive: where a cluster stands in one word.
+ * - clusterReadout_build, clusterSummary_read: what the controller draws.
+ * - clusterChris_read: the ChRIS on a cluster.
+ *
+ * Typical usage:
+ * ```ts
+ * const summary: ClusterSummary = clusterSummary_read(store, clustersPath, cluster);
+ * ```
+ *
+ * Dependencies: the cluster's store and the ChRIS kept beside it; the core's runner for the task.
  *
  * @module
  */
@@ -13,12 +26,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { runner_get, type JobRecord } from '@fnndsc/brasa/core';
-import { taskState_isOver, type ClusterCondition, type ClusterSummary, type PlanSummary, type VerifyCheckModel } from '@fnndsc/menu';
+import { taskState_isOver, type ClusterCondition, type ClusterSummary, type FoundationChris, type PlanSummary, type VerifyCheckModel } from '@fnndsc/menu';
 
 import type { ClusterRecord, ClusterStore } from './state.js';
 import { BUILD_STEPS, buildJob_id, FIRST_BILLING_STEP, stepNext_find, STEPS_SOURCE, teardownJob_id } from './steps.js';
 import { VERIFY_FILE, verifyKept_read, verifyUnread_check, type VerifyKept } from './verify.js';
 import { lastDone_find, type ShownCluster, type StepState } from './view.js';
+import { chrisOn_list, chrisStore_beside, foundationChris_model } from '../chris/store.js';
 import { infraPlan_read, plan_count, TEARDOWN_STEPS, type InfraPlan, type PlanRow, type TeardownStep } from '../cloud/builder.js';
 import { lock_read, lockKept_is } from '../kept/lock.js';
 import { ReadRefusal } from '../read.js';
@@ -26,7 +40,7 @@ import { ReadRefusal } from '../read.js';
 export { VERIFY_FILE, type VerifyKept };
 
 /** The parts of a summary the controller draws, beyond the tile's glance. */
-export type ClusterReadout = Required<Pick<ClusterSummary, 'condition' | 'billing' | 'origin' | 'protected' | 'lock' | 'teardownRefused' | 'folder' | 'refused' | 'region' | 'compartment' | 'gone' | 'teardown' | 'spec' | 'next' | 'billingStep' | 'running' | 'plan' | 'verify' | 'asking'>>;
+export type ClusterReadout = Required<Pick<ClusterSummary, 'condition' | 'billing' | 'origin' | 'protected' | 'lock' | 'teardownRefused' | 'folder' | 'refused' | 'region' | 'compartment' | 'gone' | 'teardown' | 'spec' | 'next' | 'billingStep' | 'running' | 'plan' | 'verify' | 'asking' | 'chris'>>;
 
 /**
  * Whether a teardown stopped part way: steps done, the record not yet gone, no task running.
@@ -95,11 +109,11 @@ function beforeBilling_is(record: ClusterRecord | null): boolean {
  *
  * @param cluster - The cluster.
  * @param record - Its state on the host, or null.
+ * @param serving - Whether a ChRIS on it passed its smoke journey.
  * @returns The condition (`SERVING`, `UP`, `PLANNED`, `PARTLY BUILT`, or `SIZING`).
  */
-function haltedCondition_derive(cluster: ShownCluster, record: ClusterRecord | null): ClusterCondition {
-  if (stepState_read(cluster, 'smoke') === 'done') return 'SERVING';
-  if (stepState_read(cluster, 'run') === 'done') return 'UP';
+function haltedCondition_derive(cluster: ShownCluster, record: ClusterRecord | null, serving: boolean): ClusterCondition {
+  if (stepState_read(cluster, 'run') === 'done') return serving ? 'SERVING' : 'UP';
   // Adopted from the tenancy with its machines live: up, as the cloud said when it was found.
   if (record?.adopted?.from === 'the tenancy' && stepState_read(cluster, FIRST_BILLING_STEP) === 'done') return 'UP';
   // The build halted between steps: before anything bills (PLANNED) or after (PARTLY BUILT); the word is the build's, never the machines'.
@@ -115,9 +129,15 @@ function haltedCondition_derive(cluster: ShownCluster, record: ClusterRecord | n
  * @param record - Its state on the host, or null for one found in the tenancy.
  * @param running - The task running on it (its build, or its teardown), or null.
  * @param asking - Whether the engine waits on a question about it.
+ * @param serving - Whether a ChRIS on it passed its smoke journey (its record's, never a build step's).
  * @returns The condition.
+ *
+ * @example
+ * ```ts
+ * condition_derive(cluster, record, null, false, true); // 'SERVING' once its build ran
+ * ```
  */
-export function condition_derive(cluster: ShownCluster, record: ClusterRecord | null, running: ClusterRun | null, asking: boolean): ClusterCondition {
+export function condition_derive(cluster: ShownCluster, record: ClusterRecord | null, running: ClusterRun | null, asking: boolean, serving: boolean = false): ClusterCondition {
   // A teardown under way is said before anything else: the record says gone only once it ends.
   if (running === 'teardown') return 'TEARING DOWN';
   if (record?.gone !== undefined) return 'GONE';
@@ -128,7 +148,7 @@ export function condition_derive(cluster: ShownCluster, record: ClusterRecord | 
   if (asking) return 'ASKING';
   if (running === 'build' || cluster.steps.some((step: StepState): boolean => step.state === 'running')) return 'BUILDING';
   if (cluster.steps.some((step: StepState): boolean => step.state === 'failed')) return 'FAILED';
-  return haltedCondition_derive(cluster, record);
+  return haltedCondition_derive(cluster, record, serving);
 }
 
 /**
@@ -374,9 +394,15 @@ function clusterSpecNext_read(
  * @param store - The clusters this daemon keeps, or null when it keeps none.
  * @param job - The build's or the teardown's task, when one was ever started.
  * @param asking - The question the engine waits on about it, or null.
+ * @param chris - The ChRIS that stand on it.
  * @returns The readout.
+ *
+ * @example
+ * ```ts
+ * const readout: ClusterReadout = clusterReadout_build(cluster, store, clusterJob_find(cluster.name), null, clusterChris_read(store, cluster.name));
+ * ```
  */
-export function clusterReadout_build(cluster: ShownCluster, store: ClusterStore | null, job: JobRecord | undefined, asking: string | null = null): ClusterReadout {
+export function clusterReadout_build(cluster: ShownCluster, store: ClusterStore | null, job: JobRecord | undefined, asking: string | null = null, chris: ReadonlyArray<FoundationChris> = []): ClusterReadout {
   const record: ClusterRecord | null = store?.record_read(cluster.name) ?? null;
   const running: ClusterRun | null = clusterRun_derive(job);
   const runningStep: string | null = runningStep_find(cluster, running);
@@ -384,7 +410,7 @@ export function clusterReadout_build(cluster: ShownCluster, store: ClusterStore 
   const verify: ClusterReadout['verify'] = verifyReadout_read(cluster.name, store);
   const applied: boolean = clusterApplied_is(cluster, record);
   return {
-    condition: condition_derive(cluster, record, running, asking !== null),
+    condition: condition_derive(cluster, record, running, asking !== null, chris.some((one: FoundationChris): boolean => one.condition === 'SERVING')),
     billing: clusterBilling_is(cluster, record, applied),
     ...clusterIdentity_read(cluster, record, store),
     refused: refusals_derive(cluster, record),
@@ -396,7 +422,25 @@ export function clusterReadout_build(cluster: ShownCluster, store: ClusterStore 
     plan: planReadout_build(cluster.name, store, planText),
     verify,
     asking,
+    chris: [...chris],
   };
+}
+
+/**
+ * The ChRIS that stand on a cluster, read from the ChRIS kept beside the clusters.
+ *
+ * @param store - The clusters this daemon keeps, or null.
+ * @param name - The cluster.
+ * @returns Each ChRIS as the status carries it; none when no clusters are kept here.
+ *
+ * @example
+ * ```ts
+ * clusterChris_read(store, 'harbor'); // [{ name: 'blt', condition: 'SERVING', … }]
+ * ```
+ */
+export function clusterChris_read(store: ClusterStore | null, name: string): FoundationChris[] {
+  if (store === null) return [];
+  return chrisOn_list(chrisStore_beside(store.root), { kind: 'cluster', name }).map(foundationChris_model);
 }
 
 /**
@@ -435,7 +479,7 @@ export function clusterSummary_read(store: ClusterStore | null, clustersPath: st
     lastDone: lastDone_find(cluster)?.folder ?? null,
     steps: summarySteps_map(cluster, store?.record_read(cluster.name) ?? null),
     resources: null,
-    ...clusterReadout_build(cluster, store, clusterJob_find(cluster.name), asking),
+    ...clusterReadout_build(cluster, store, clusterJob_find(cluster.name), asking, clusterChris_read(store, cluster.name)),
   };
 }
 

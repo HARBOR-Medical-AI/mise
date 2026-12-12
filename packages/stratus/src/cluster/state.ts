@@ -158,28 +158,95 @@ export interface ClusterSpecRead {
   readonly error?: string;
 }
 
+/** Each secret store's noun, held beside it so a store stays taken by its public shape (as `kept/specStore.ts` holds its own). */
+const SECRET_NOUNS: WeakMap<object, string> = new WeakMap();
+
+/**
+ * Kept folders whose every one keeps secrets under `auth/` beside its
+ * document (mode 600, never served): a cluster's (the kubeconfig, the
+ * administrator's password), a ChRIS's (its admin's and test user's passwords).
+ *
+ * @example
+ * ```ts
+ * class ChrisStore extends SecretFolders<ChrisRecord> { constructor(root: string) { super(root, 'ChRIS', chrisStoreRecordSchema); } }
+ * ```
+ */
+export abstract class SecretFolders<Record extends { name: string }> extends KeptFolders<Record> {
+  /**
+   * @param root - The folder they live in.
+   * @param noun - What is kept, in a word, for the refusals.
+   * @param recordSchema - What a record's `state.json` must read as.
+   */
+  constructor(root: string, noun: string, recordSchema: z.ZodType<Record>) {
+    super(root, (): string => noun, recordSchema);
+    SECRET_NOUNS.set(this, noun);
+  }
+
+  /**
+   * Makes one: its folder and `auth/`, owner-only, and its first document.
+   *
+   * @param record - Its first state.
+   * @param spec - Its spec, for a kind that declares one.
+   * @throws {Error} When one of that name is already kept.
+   *
+   * @example
+   * ```ts
+   * store.create({ name: 'harbor', created, region, baseDomain, steps: {}, ids: {} }, SPEC_DEFAULT);
+   * ```
+   */
+  create(record: Record, spec?: ClusterSpec): void {
+    const folder: string = this.folder_derive(record.name);
+    if (fs.existsSync(path.join(folder, 'state.json'))) throw new Error(`${record.name}: a ${SECRET_NOUNS.get(this) ?? 'record'} of that name is already kept (${folder})`);
+    fs.mkdirSync(path.join(folder, 'auth'), { recursive: true, mode: 0o700 });
+    // The spec and the first state, one document, one write.
+    keptDocument_write(this.folder_derive(record.name), record, spec === undefined ? undefined : specYaml_render(spec));
+  }
+
+  /**
+   * Keeps one of its secrets.
+   *
+   * @param name - Its name.
+   * @param file - Its file name under `auth/`.
+   * @param text - Its content.
+   */
+  secret_write(name: string, file: string, text: string): void {
+    const folder: string = path.join(this.folder_derive(name), 'auth');
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    recordFile_write(path.join(folder, file), text);
+  }
+
+  /**
+   * Reads one of its secrets, for its own next step; never served.
+   *
+   * @param name - Its name.
+   * @param file - Its file name under `auth/`.
+   * @returns Its content, or null.
+   */
+  secret_read(name: string, file: string): string | null {
+    const where: string = path.join(this.folder_derive(name), 'auth', file);
+    return fs.existsSync(where) ? fs.readFileSync(where, 'utf-8') : null;
+  }
+
+  /**
+   * The secrets kept, by name and host path; their content is never read here.
+   *
+   * @param name - Its name.
+   * @returns The files.
+   */
+  secrets_list(name: string): Array<{ name: string; hostPath: string }> {
+    const folder: string = path.join(this.folder_derive(name), 'auth');
+    if (!fs.existsSync(folder)) return [];
+    return fs.readdirSync(folder).sort().map((file: string): { name: string; hostPath: string } => ({ name: file, hostPath: path.join(folder, file) }));
+  }
+}
+
 /** The clusters this daemon builds, on its host. */
-export class ClusterStore extends KeptFolders<ClusterRecord> {
+export class ClusterStore extends SecretFolders<ClusterRecord> {
   /**
    * @param root - The folder the clusters live in.
    */
   constructor(root: string) {
-    super(root, (): string => 'cluster', clusterRecordSchema);
-  }
-
-  /**
-   * Makes a cluster.
-   *
-   * @param record - Its first state.
-   * @param spec - Its spec.
-   * @throws Error - When one of that name is already kept.
-   */
-  create(record: ClusterRecord, spec: ClusterSpec): void {
-    const folder: string = this.folder_derive(record.name);
-    if (fs.existsSync(path.join(folder, 'state.json'))) throw new Error(`${record.name}: a cluster of that name is already kept (${folder})`);
-    fs.mkdirSync(path.join(folder, 'auth'), { recursive: true, mode: 0o700 });
-    // The spec and the first state, one document, one write.
-    keptDocument_write(this.folder_derive(record.name), record, specYaml_render(spec));
+    super(root, 'cluster', clusterRecordSchema);
   }
 
   /**
@@ -220,42 +287,5 @@ export class ClusterStore extends KeptFolders<ClusterRecord> {
     if (text === null) return null;
     const parsed = specYaml_parse(text);
     return 'spec' in parsed ? { text, spec: parsed.spec } : { text, spec: null, error: parsed.error };
-  }
-
-  /**
-   * Keeps a secret the build fetched.
-   *
-   * @param name - The cluster.
-   * @param file - Its file name under `auth/`.
-   * @param text - Its content.
-   */
-  secret_write(name: string, file: string, text: string): void {
-    const folder: string = path.join(this.folder_derive(name), 'auth');
-    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-    recordFile_write(path.join(folder, file), text);
-  }
-
-  /**
-   * Reads a secret the build kept, for the build's own next step; never served.
-   *
-   * @param name - The cluster.
-   * @param file - Its file name under `auth/`.
-   * @returns Its content, or null.
-   */
-  secret_read(name: string, file: string): string | null {
-    const where: string = path.join(this.folder_derive(name), 'auth', file);
-    return fs.existsSync(where) ? fs.readFileSync(where, 'utf-8') : null;
-  }
-
-  /**
-   * The secrets kept, by name and host path; their content is never read here.
-   *
-   * @param name - The cluster.
-   * @returns The files.
-   */
-  secrets_list(name: string): Array<{ name: string; hostPath: string }> {
-    const folder: string = path.join(this.folder_derive(name), 'auth');
-    if (!fs.existsSync(folder)) return [];
-    return fs.readdirSync(folder).sort().map((file: string): { name: string; hostPath: string } => ({ name: file, hostPath: path.join(folder, file) }));
   }
 }

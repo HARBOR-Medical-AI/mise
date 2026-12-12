@@ -316,9 +316,9 @@
   },
   "packages/stratus": {
     "@typescript-eslint/explicit-function-return-type": 52,
-    "@typescript-eslint/naming-convention": 470,
+    "@typescript-eslint/naming-convention": 469,
     "@typescript-eslint/no-base-to-string": 5,
-    "@typescript-eslint/no-confusing-void-expression": 26,
+    "@typescript-eslint/no-confusing-void-expression": 25,
     "@typescript-eslint/no-dynamic-delete": 2,
     "@typescript-eslint/no-unnecessary-boolean-literal-compare": 4,
     "@typescript-eslint/no-unnecessary-condition": 140,
@@ -336,13 +336,13 @@
     "import/order": 168,
     "jsdoc/check-param-names": 64,
     "jsdoc/check-tag-names": 114,
-    "jsdoc/require-example": 548,
+    "jsdoc/require-example": 545,
     "jsdoc/require-jsdoc": 1571,
     "jsdoc/require-param": 210,
     "jsdoc/require-returns": 83,
-    "jsdoc/require-throws": 2,
-    "jsdoc/require-throws-type": 31,
-    "local/file-overview-sections": 271
+    "jsdoc/require-throws": 1,
+    "jsdoc/require-throws-type": 30,
+    "local/file-overview-sections": 266
   },
   "packages/trek": {
     "@typescript-eslint/naming-convention": 233,
